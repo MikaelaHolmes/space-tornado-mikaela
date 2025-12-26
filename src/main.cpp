@@ -7,7 +7,8 @@
 #include "exhaust_control.h"
 #include "wifi_manager.h"
 #include "serial_interface.h"
-#include "ble_interface.h"
+
+// Bluetooth is disabled via build flags
 
 void setup() {
     delay(1000); // Allow serial to initialize
@@ -15,6 +16,7 @@ void setup() {
     // Initialize logging first
     Logger.addLogger(Serial);
     Logger.println("\n\n=== Space Tornado Starting ===\n");
+    Logger.println("Bluetooth: DISABLED");
     
     // Initialize all systems
     initRocketState();
@@ -23,13 +25,7 @@ void setup() {
     initExhaustControl();
     initSerialInterface();
     
-    // Initialize BLE (NimBLE - for Web Bluetooth)
-    initBLEInterface();
-    
-    // Initialize Bluetooth Classic (SPP - for serial terminal apps)
-    initBluetoothClassic();
-    
-    // Initialize WiFi (non-blocking, will connect in background)
+    // Initialize WiFi with hardcoded credentials (no captive portal)
     initWiFi([]() {
         Logger.println("✅ WiFi connected - web interface available");
     });
@@ -44,10 +40,10 @@ void loop() {
     // Handle WiFi management (non-blocking)
     handleWiFiLoop();
     
-    // Update physical inputs (potentiometer, buttons, switch)
+    // Update physical inputs (potentiometer, fire button relay)
     updatePhysicalInputs();
     
-    // Update motor control (acceleration curve)
+    // Update motor control (PWM output)
     updateMotorControl();
     
     // Update exhaust control
@@ -55,12 +51,6 @@ void loop() {
     
     // Handle serial interface (terminal commands)
     updateSerialInterface();
-    
-    // Handle BLE interface (Web Bluetooth)
-    updateBLEInterface();
-    
-    // Handle Bluetooth Classic interface (serial terminal apps)
-    updateBluetoothClassic();
     
     // Small delay to prevent tight loop
     delay(10);

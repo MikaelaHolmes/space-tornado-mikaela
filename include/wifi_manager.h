@@ -2,23 +2,10 @@
 #define WIFI_MANAGER_H
 
 #include <WiFi.h>
-#include <DNSServer.h>
-#include <Preferences.h>
 #include <ArduinoOTA.h>
+#include "config.h"
 
 typedef void (*WiFiConnectedCallback)();
-
-#ifndef WIFI_AP_NAME
-#define WIFI_AP_NAME "Space-Tornado-Setup"
-#endif
-
-#ifndef WIFI_AP_PASSWORD
-#define WIFI_AP_PASSWORD "tornado123"
-#endif
-
-#ifndef WIFI_PORTAL_TIMEOUT
-#define WIFI_PORTAL_TIMEOUT 180
-#endif
 
 #ifndef OTA_HOSTNAME
 #define OTA_HOSTNAME "space-tornado"
@@ -37,8 +24,6 @@ void initOTA();
 void startOTA();
 void stopOTA();
 bool connectToWiFi();
-void saveWiFiCredentials(const String& ssid, const String& password);
-bool startConfigPortalSafe();
 void handleWiFiLoop();
 
 extern bool isConfigMode;

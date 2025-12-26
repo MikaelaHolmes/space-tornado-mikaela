@@ -5,88 +5,114 @@
 #include "logging.h"
 #include <Arduino.h>
 
-static unsigned long lastDirectionButtonPress = 0;
-static unsigned long lastFireButtonPress = 0;
-static bool lastDirectionButtonState = HIGH;
-static bool lastFireButtonState = HIGH;
-static bool lastEnableSwitchState = HIGH;
+// Fire trigger state
+static unsigned long lastFireInputChange = 0;
+static bool lastFireInputState = HIGH;
+static bool potConnected = false;
+
+// Check if potentiometer is connected by reading ADC value
+// If ADC reads near 0 (floating/disconnected), assume no pot
+static bool checkPotConnected() {
+    int reading = analogRead(PIN_SPEED_POT);
+    // If reading is very low (below threshold), pot is likely not connected
+    // Also do multiple reads to be sure
+    int sum = 0;
+    for (int i = 0; i < 5; i++) {
+        sum += analogRead(PIN_SPEED_POT);
+        delay(1);
+    }
+    int avg = sum / 5;
+    return (avg > POT_DETECTION_THRESHOLD);
+}
 
 void initPhysicalInputs() {
-    // Configure input pins
-    pinMode(PIN_DIRECTION_BUTTON, INPUT_PULLUP);
-    pinMode(PIN_FIRE_BUTTON, INPUT_PULLUP);
-    pinMode(PIN_ENABLE_SWITCH, INPUT_PULLUP);
-    // PIN_SPEED_POT is analog, no need to set mode
+    // Configure fire trigger input (external 5V button, drops LOW when pressed)
+    pinMode(PIN_FIRE_INPUT, INPUT_PULLUP);
     
-    // Read initial states
-    lastDirectionButtonState = digitalRead(PIN_DIRECTION_BUTTON);
-    lastFireButtonState = digitalRead(PIN_FIRE_BUTTON);
-    lastEnableSwitchState = digitalRead(PIN_ENABLE_SWITCH);
+    // Configure fire trigger output (relay to UI, mirrors input)
+    pinMode(PIN_FIRE_OUTPUT, OUTPUT);
+    digitalWrite(PIN_FIRE_OUTPUT, HIGH);  // Start HIGH (not firing)
     
-    // Set initial enable state
-    setEnabled(!lastEnableSwitchState); // Switch pulled up, LOW when on
+    // Read initial fire input state
+    lastFireInputState = digitalRead(PIN_FIRE_INPUT);
+    
+    // Check if potentiometer is connected
+    potConnected = checkPotConnected();
+    if (potConnected) {
+        Logger.println("✅ Speed potentiometer detected");
+    } else {
+        Logger.println("⚠️ No potentiometer detected - defaulting to MAX speed");
+        // Set speed to max since no pot
+        updateTargetSpeed(MAX_MOTOR_SPEED);
+    }
+    
+    // System starts enabled (no enable switch in this config)
+    setEnabled(true);
     
     Logger.println("✅ Physical inputs initialized");
+    Logger.printf("   Fire input: GPIO%d, Fire output: GPIO%d\n", PIN_FIRE_INPUT, PIN_FIRE_OUTPUT);
 }
 
 void updatePhysicalInputs() {
     unsigned long currentTime = millis();
     
-    // Read enable switch (debounced)
-    bool enableSwitchState = digitalRead(PIN_ENABLE_SWITCH);
-    if (enableSwitchState != lastEnableSwitchState) {
-        delay(PHYSICAL_INPUT_DEBOUNCE_MS);
-        enableSwitchState = digitalRead(PIN_ENABLE_SWITCH);
-        if (enableSwitchState != lastEnableSwitchState) {
-            setEnabled(!enableSwitchState); // Switch pulled up, LOW when on
-            lastEnableSwitchState = enableSwitchState;
-        }
-    }
+    // =========================================================================
+    // FIRE TRIGGER RELAY
+    // External 5V button drops to LOW when pressed
+    // We relay this to an output pin for UI/other systems
+    // =========================================================================
+    bool fireInputState = digitalRead(PIN_FIRE_INPUT);
     
-    // Read speed potentiometer (only if enabled)
-    if (isEnabled() && !isEmergencyStop()) {
-        int potValue = analogRead(PIN_SPEED_POT);
-        // Convert ADC reading (0-4095 for ESP32) to speed percentage (0-100)
-        float speedPercent = (potValue / 4095.0f) * MAX_MOTOR_SPEED;
-        updateTargetSpeed(speedPercent);
-    }
-    
-    // Read direction button (debounced, edge-triggered)
-    bool directionButtonState = digitalRead(PIN_DIRECTION_BUTTON);
-    if (directionButtonState == LOW && lastDirectionButtonState == HIGH) {
-        // Button pressed (edge detected)
-        if (currentTime - lastDirectionButtonPress > PHYSICAL_INPUT_DEBOUNCE_MS) {
-            // Toggle direction only if enabled
-            if (isEnabled()) {
-                updateTargetDirection(!getTargetDirection());
-            }
-            lastDirectionButtonPress = currentTime;
-        }
-    }
-    lastDirectionButtonState = directionButtonState;
-    
-    // Read fire thrusters button (debounced, only if enabled)
-    if (isEnabled() && !isEmergencyStop()) {
-        bool fireButtonState = digitalRead(PIN_FIRE_BUTTON);
-        if (fireButtonState == LOW && lastFireButtonState == HIGH) {
-            // Button pressed (edge detected)
-            if (currentTime - lastFireButtonPress > PHYSICAL_INPUT_DEBOUNCE_MS) {
+    if (fireInputState != lastFireInputState) {
+        // Debounce
+        if (currentTime - lastFireInputChange > FIRE_DEBOUNCE_MS) {
+            lastFireInputChange = currentTime;
+            lastFireInputState = fireInputState;
+            
+            // Relay the input to output (inverted: input LOW = output LOW = firing)
+            digitalWrite(PIN_FIRE_OUTPUT, fireInputState);
+            
+            if (fireInputState == LOW) {
+                // Fire button pressed
                 setFiringThrusters(true);
-                lastFireButtonPress = currentTime;
-            }
-        } else if (fireButtonState == HIGH && lastFireButtonState == LOW) {
-            // Button released
-            if (currentTime - lastFireButtonPress > PHYSICAL_INPUT_DEBOUNCE_MS) {
+                Logger.println("🔥 FIRE TRIGGERED (external button)");
+            } else {
+                // Fire button released
                 setFiringThrusters(false);
+                Logger.println("   Fire trigger released");
             }
         }
-        lastFireButtonState = fireButtonState;
-    } else {
-        // System disabled or emergency stop - ensure thrusters are off
-        if (isFiringThrusters()) {
-            setFiringThrusters(false);
+    }
+    
+    // =========================================================================
+    // SPEED POTENTIOMETER (if connected)
+    // If pot is connected, use it to control speed
+    // If not connected, speed stays at max (set during init)
+    // =========================================================================
+    if (potConnected) {
+        int potValue = analogRead(PIN_SPEED_POT);
+        
+        // Re-check if pot got disconnected (reading drops to near 0)
+        if (potValue < POT_DETECTION_THRESHOLD) {
+            // Pot might have been disconnected
+            static unsigned long potDisconnectTime = 0;
+            if (potDisconnectTime == 0) {
+                potDisconnectTime = currentTime;
+            } else if (currentTime - potDisconnectTime > 1000) {
+                // Pot has been reading low for 1 second - assume disconnected
+                potConnected = false;
+                updateTargetSpeed(MAX_MOTOR_SPEED);
+                Logger.println("⚠️ Potentiometer disconnected - defaulting to MAX speed");
+                potDisconnectTime = 0;
+            }
+        } else {
+            // Pot is connected and reading valid
+            // Convert ADC reading (0-4095 for ESP32) to speed percentage (0-100)
+            // Clamp at POT_MAX_ADC_VALUE to handle noise at max position
+            if (potValue > POT_MAX_ADC_VALUE) potValue = 4095;
+            float speedPercent = (potValue / 4095.0f) * MAX_MOTOR_SPEED;
+            updateTargetSpeed(speedPercent);
         }
-        lastFireButtonState = digitalRead(PIN_FIRE_BUTTON);
     }
 }
 

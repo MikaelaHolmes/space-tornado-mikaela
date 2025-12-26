@@ -4,23 +4,26 @@
 #include "logging.h"
 #include <Arduino.h>
 
+// PWM channel for motor speed
+#define MOTOR_PWM_CHANNEL 0
+
 void initMotorControl() {
-    // Configure motor control pins
-    pinMode(PIN_MOTOR_DIRECTION, OUTPUT);
-    pinMode(PIN_MOTOR_STOP, OUTPUT);
-    pinMode(PIN_MOTOR_ENABLE, OUTPUT);
+    // Configure PWM for speed control to L298 ENA/ENB
+    // The L298 enable pins control motor speed via PWM
+    // Direction is handled by external 2-pole switches to IN1/IN2/IN3/IN4
+    // Enable is handled by external 2-pole switch connecting PWM to ENA/ENB
     
-    // Configure PWM for speed control
-    ledcSetup(0, MOTOR_PWM_FREQUENCY, MOTOR_PWM_RESOLUTION);
-    ledcAttachPin(PIN_MOTOR_SPEED, 0);
+    ledcSetup(MOTOR_PWM_CHANNEL, MOTOR_PWM_FREQUENCY, MOTOR_PWM_RESOLUTION);
+    ledcAttachPin(PIN_MOTOR_PWM, MOTOR_PWM_CHANNEL);
     
-    // Initialize to safe state
-    digitalWrite(PIN_MOTOR_STOP, LOW);      // Not stopped
-    digitalWrite(PIN_MOTOR_ENABLE, HIGH);   // Disabled initially
-    digitalWrite(PIN_MOTOR_DIRECTION, HIGH); // Forward
-    ledcWrite(0, 0);                        // Zero speed
+    // Initialize to zero speed
+    ledcWrite(MOTOR_PWM_CHANNEL, 0);
     
-    Logger.println("✅ Motor control initialized");
+    Logger.println("✅ Motor control initialized (L298 PWM mode)");
+    Logger.printf("   PWM Pin: GPIO%d, Freq: %dHz, Resolution: %d-bit\n", 
+                  PIN_MOTOR_PWM, MOTOR_PWM_FREQUENCY, MOTOR_PWM_RESOLUTION);
+    Logger.println("   Direction: External 2-pole switch");
+    Logger.println("   Enable: External 2-pole switch to L298 ENA/ENB");
 }
 
 float calculateAcceleratedSpeed(float currentSpeed, float targetSpeed, float deltaTimeSeconds) {
@@ -68,9 +71,6 @@ void updateMotorControl() {
                 rocketState.targetSpeed, 
                 deltaTimeSeconds
             );
-            
-            // Update direction immediately (no acceleration curve for direction)
-            rocketState.currentDirection = rocketState.targetDirection;
         } else {
             // System disabled or emergency stop - decelerate to zero
             rocketState.currentSpeed = calculateAcceleratedSpeed(
@@ -81,33 +81,17 @@ void updateMotorControl() {
         }
         
         rocketState.lastSpeedUpdate = currentTime;
-        
-        // Update approximate velocity (simple integration)
-        // This is a rough approximation - actual velocity would require more complex calculations
-        float speedChange = rocketState.currentSpeed - (rocketState.approximateVelocity * 100.0f / MAX_MOTOR_SPEED);
-        rocketState.approximateVelocity += speedChange * deltaTimeSeconds * 0.01f; // Scale factor
-        rocketState.approximateVelocity = max(0.0f, rocketState.approximateVelocity); // Clamp to positive
     }
     
-    // Apply motor control outputs
+    // Apply motor control outputs - just PWM, no direction/enable pins
+    // Direction and enable are handled by external switches
     if (isEmergencyStop() || !isEnabled()) {
-        // Emergency stop or disabled
-        digitalWrite(PIN_MOTOR_STOP, HIGH);     // Force stop
-        digitalWrite(PIN_MOTOR_ENABLE, HIGH);   // Disable
-        ledcWrite(0, 0);                        // Zero speed
+        // Emergency stop or disabled - zero PWM
+        ledcWrite(MOTOR_PWM_CHANNEL, 0);
     } else {
-        // Normal operation
-        digitalWrite(PIN_MOTOR_STOP, LOW);      // Not stopped
-        digitalWrite(PIN_MOTOR_ENABLE, LOW);    // Enable motor controller
-        
-        // Set direction
-        digitalWrite(PIN_MOTOR_DIRECTION, rocketState.currentDirection ? HIGH : LOW);
-        
-        // Set speed (0-255 PWM value from 0-100% speed)
-        // Note: Motor controller expects 0-5V, ESP32 outputs 0-3.3V
-        // May need voltage divider or level shifter - check motor controller specs
+        // Normal operation - output PWM based on current speed
         uint8_t pwmValue = (uint8_t)((rocketState.currentSpeed / MAX_MOTOR_SPEED) * MOTOR_PWM_MAX_VALUE);
-        ledcWrite(0, pwmValue);
+        ledcWrite(MOTOR_PWM_CHANNEL, pwmValue);
     }
 }
 

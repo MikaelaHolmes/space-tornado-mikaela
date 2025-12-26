@@ -8,55 +8,10 @@
 extern bool isConfigMode;
 AsyncWebServer server(WEB_SERVER_PORT);
 
-// WiFi config portal handlers (only used in config mode)
-void handleWiFiConfigRoot(AsyncWebServerRequest *request) {
-    const char* html = R"(
-<!DOCTYPE html><html><head><title>WiFi Setup</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{font-family:Arial;margin:20px;background:#f0f0f0}
-.c{max-width:300px;margin:auto;background:white;padding:20px;border-radius:5px}
-input{width:100%;padding:8px;margin:5px 0;border:1px solid #ddd;box-sizing:border-box}
-button{width:100%;background:#007cba;color:white;padding:10px;border:none;cursor:pointer;margin:5px 0}
-.logs-btn{background:#28a745;text-decoration:none;display:block;text-align:center;padding:10px;color:white;border-radius:5px}
-</style></head><body><div class="c"><h2>📡 WiFi Config</h2>
-<form action="/wifi-save" method="POST">
-<input type="text" name="ssid" placeholder="WiFi SSID" required>
-<input type="password" name="password" placeholder="Password">
-<button type="submit">Connect to WiFi</button></form>
-<a href="/logs" class="logs-btn">📄 View System Logs</a>
-</div></body></html>
-)";
-    request->send(200, "text/html", html);
-}
-
-void handleWiFiConfigSave(AsyncWebServerRequest *request) {
-    if (request->hasParam("ssid", true)) {
-        String ssid = request->getParam("ssid", true)->value();
-        String password = request->hasParam("password", true) ? request->getParam("password", true)->value() : "";
-        
-        // Save credentials (defined in wifi_manager.cpp)
-        extern void saveWiFiCredentials(const String& ssid, const String& password);
-        saveWiFiCredentials(ssid, password);
-        
-        request->send(200, "text/plain", "Connecting to " + ssid + "...\nDevice will restart.");
-        delay(1000);
-        ESP.restart();
-    } else {
-        request->send(400, "text/plain", "SSID required");
-    }
-}
-
+// Config portal is disabled - using hardcoded WiFi credentials
+// These stub functions are kept for compatibility
 void initConfigPortalWebInterface() {
-    server.on("/", HTTP_GET, handleWiFiConfigRoot);
-    server.on("/wifi-save", HTTP_POST, handleWiFiConfigSave);
-    server.on("/logs", HTTP_GET, [](AsyncWebServerRequest *request) {
-        request->send(200, "text/html", Logger.getLogsAsHtml());
-    });
-    server.onNotFound([](AsyncWebServerRequest *request) {
-        request->redirect("/");
-    });
-    server.begin();
-    Logger.println("✅ WiFi config portal web interface initialized");
+    Logger.println("ℹ️ Config portal disabled - using hardcoded WiFi credentials");
 }
 
 void initWebInterface() {
